@@ -58,7 +58,7 @@ Les tables `parcelles` et `arrosages` sont créées automatiquement au démarrag
 | Table | Colonnes principales |
 |---|---|
 | `parcelles` | `id`, `user_id`, `nom`, `surface_ha`, `culture` |
-| `arrosages` | `id`, `parcelle_id` (clé étrangère vers `parcelles`), `user_id`, `date_arrosage`, `duree_min`, `volume_l` |
+| `arrosages` | `id`, `parcelle_id` (clé étrangère vers `parcelles`), `user_id`, `date_arrosage`, `duree_min`, `volume_l` (prévu), `volume_reel_l` (consommation réelle, renseignée après l'arrosage) |
 
 > Les identifiants ci-dessus ne servent qu'au développement local. En production, ils sont fournis par un ConfigMap et un Secret Kubernetes.
 
@@ -164,19 +164,89 @@ Invoke-RestMethod -Method Post -Uri http://localhost:3001/arrosages -Headers $h 
 | `404` | Parcelle introuvable (inexistante ou appartenant à un autre utilisateur) |
 | `500` | Erreur serveur |
 
+### `GET /parcelles`
+
+Liste les parcelles de l'utilisateur du jeton (jamais celles des autres utilisateurs).
+
+```powershell
+Invoke-RestMethod -Uri http://localhost:3001/parcelles -Headers $h
+```
+
+| Code | Signification |
+|---|---|
+| `200` | Tableau de parcelles (`id`, `nom`, `surface_ha`, `culture`), éventuellement vide |
+| `401` | Jeton absent ou invalide |
+| `500` | Erreur serveur |
+
+### `DELETE /parcelles/:id`
+
+Supprime une parcelle de l'utilisateur. Ses arrosages sont supprimés avec elle (`ON DELETE CASCADE`).
+
+```powershell
+Invoke-RestMethod -Method Delete -Uri http://localhost:3001/parcelles/4 -Headers $h
+```
+
+| Code | Signification |
+|---|---|
+| `204` | Parcelle supprimée (pas de contenu) |
+| `400` | Identifiant invalide |
+| `401` | Jeton absent ou invalide |
+| `404` | Parcelle introuvable (inexistante ou appartenant à un autre utilisateur) |
+| `500` | Erreur serveur |
+
+### `GET /arrosages`
+
+Liste les arrosages de l'utilisateur, avec le nom de la parcelle, le volume prévu et le volume réel (`null` tant qu'il n'est pas saisi). Le paramètre facultatif `parcelle_id` filtre sur une parcelle.
+
+```powershell
+Invoke-RestMethod -Uri http://localhost:3001/arrosages -Headers $h
+Invoke-RestMethod -Uri "http://localhost:3001/arrosages?parcelle_id=1" -Headers $h
+```
+
+| Code | Signification |
+|---|---|
+| `200` | Tableau d'arrosages (`id`, `parcelle_id`, `parcelle_nom`, `date_arrosage`, `duree_min`, `volume_l`, `volume_reel_l`) |
+| `400` | `parcelle_id` invalide |
+| `401` | Jeton absent ou invalide |
+| `500` | Erreur serveur |
+
+### `PATCH /arrosages/:id`
+
+Enregistre la consommation d'eau réelle d'un arrosage de l'utilisateur, pour la comparer au volume prévu.
+
+Corps de la requête :
+
+```json
+{ "volume_reel_l": 580 }
+```
+
+```powershell
+Invoke-RestMethod -Method Patch -Uri http://localhost:3001/arrosages/1 -Headers $h -ContentType "application/json" -Body '{"volume_reel_l":580}'
+```
+
+| Code | Signification |
+|---|---|
+| `200` | Arrosage mis à jour, la réponse contient `volume_l` (prévu) et `volume_reel_l` (réel) |
+| `400` | Identifiant invalide ou `volume_reel_l` manquant ou négatif |
+| `401` | Jeton absent ou invalide |
+| `404` | Arrosage introuvable (inexistant ou appartenant à un autre utilisateur) |
+| `500` | Erreur serveur |
+
 ## Tests
 
 ```bash
 npm test
 ```
 
-Les tests couvrent `GET /health`, ainsi que le refus des requêtes sans jeton, avec un jeton invalide ou avec des données incomplètes sur `/parcelles` et `/arrosages`.
+Trois suites et treize tests couvrent `GET /health` ainsi que, pour `/parcelles` et `/arrosages`, le refus des requêtes sans jeton, avec un jeton invalide, avec des données incomplètes ou avec un identifiant ou un paramètre invalide (`POST`, `GET`, `PATCH` et `DELETE`).
 
 ## Sécurité
 
 - Vérification de la signature et de l'expiration du jeton JWT sur chaque route protégée
 - `user_id` pris dans le jeton vérifié, jamais dans le corps de la requête
 - Contrôle que la parcelle appartient à l'utilisateur avant d'enregistrer un arrosage
+- Lectures filtrées par `user_id` : chaque utilisateur ne voit que ses propres parcelles et arrosages
+- Suppression d'une parcelle et saisie d'une consommation réelle limitées au propriétaire
 - Requêtes SQL paramétrées (protection contre l'injection SQL)
 - Validation des entrées
 - Secret JWT fourni par variable d'environnement ; la valeur par défaut du code ne sert qu'en développement
@@ -218,8 +288,9 @@ Chaque fonctionnalité est intégrée dans `develop` par une pull request relue.
 |---|---|---|
 | SCRUM-10 | Ajouter une parcelle | Terminé |
 | SCRUM-11 | Planifier un arrosage | Terminé |
-| SCRUM-12 | Enregistrer la consommation d'eau réelle | À faire |
-| SCRUM-13 | Consulter la liste des parcelles et des arrosages | À faire |
+| SCRUM-12 | Enregistrer la consommation d'eau réelle | Terminé |
+| SCRUM-13 | Consulter la liste des parcelles et des arrosages | Terminé |
+| SCRUM-26 | Supprimer une parcelle | Terminé |
 
 Étapes suivantes de la chaîne DevOps : Dockerfile, pipeline CI avec scan Trivy, déploiement Kubernetes, GitOps avec ArgoCD, supervision avec Prometheus et Grafana.
 
